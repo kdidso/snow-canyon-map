@@ -524,9 +524,113 @@
         display: inline-block !important;
       }
     }
+
+    #map-update-notice {
+      position: fixed;
+      inset: 0;
+      z-index: 10000;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      background: rgba(17, 24, 39, 0.58);
+    }
+
+    #map-update-notice[hidden] {
+      display: none;
+    }
+
+    #map-update-card {
+      position: relative;
+      box-sizing: border-box;
+      width: min(100%, 480px);
+      padding: 30px 28px 24px;
+      border-radius: 12px;
+      background: #fff;
+      color: #1f2937;
+      box-shadow: 0 12px 36px rgba(0, 0, 0, 0.28);
+    }
+
+    #map-update-title {
+      margin: 0 42px 12px 0;
+      font-size: 22px;
+      line-height: 1.3;
+    }
+
+    #map-update-message {
+      margin: 0 0 22px;
+      color: #374151;
+      font-size: 16px;
+      line-height: 1.55;
+    }
+
+    #map-update-close {
+      position: absolute;
+      top: 8px;
+      right: 10px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 40px;
+      height: 40px;
+      border: 0;
+      border-radius: 6px;
+      background: transparent;
+      color: #4b5563;
+      font-size: 28px;
+      line-height: 1;
+      cursor: pointer;
+    }
+
+    #map-update-close:hover {
+      background: #f3f4f6;
+      color: #111827;
+    }
+
+    #map-update-continue {
+      padding: 10px 16px;
+      border: 1px solid #007bff;
+      border-radius: 6px;
+      background: #007bff;
+      color: #fff;
+      font-size: 15px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    #map-update-continue:hover {
+      border-color: #0056b3;
+      background: #0056b3;
+    }
+
+    #map-update-close:focus-visible,
+    #map-update-continue:focus-visible {
+      outline: 3px solid #111827;
+      outline-offset: 3px;
+    }
+
+    @media (max-width: 480px) {
+      #map-update-notice {
+        padding: 16px;
+      }
+
+      #map-update-card {
+        padding: 28px 20px 20px;
+      }
+    }
+
   </style>
 </head>
 <body>
+
+  <div id="map-update-notice" role="dialog" aria-modal="true" aria-labelledby="map-update-title" aria-describedby="map-update-message">
+    <div id="map-update-card">
+      <button id="map-update-close" type="button" aria-label="Dismiss map update notice">&times;</button>
+      <h2 id="map-update-title">Map update notice</h2>
+      <p id="map-update-message">This map will no longer be updated. Information shown here will remain available for reference and may be out of date.</p>
+      <button id="map-update-continue" type="button">Continue to map</button>
+    </div>
+  </div>
   <div id="top-panel">
     <div id="search-wrapper">
       <input
@@ -2785,5 +2889,42 @@ document
   <script async
     src="https://maps.googleapis.com/maps/api/js?key=AIzaSyBLQdEBPkVAA460UQu0tla8lJuOJQew_Tc&libraries=geometry&loading=async&callback=initMap">
   </script>
+
+<script>
+(() => {
+  const notice = document.getElementById("map-update-notice");
+  const closeButton = document.getElementById("map-update-close");
+  const continueButton = document.getElementById("map-update-continue");
+  const mapElement = document.getElementById("map");
+
+  const dismissNotice = () => {
+    notice.hidden = true;
+    mapElement.setAttribute("tabindex", "-1");
+    mapElement.focus({ preventScroll: true });
+  };
+
+  closeButton.addEventListener("click", dismissNotice);
+  continueButton.addEventListener("click", dismissNotice);
+
+  notice.addEventListener("keydown", event => {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      dismissNotice();
+      return;
+    }
+
+    if (event.key === "Tab" && !event.shiftKey && document.activeElement === continueButton) {
+      event.preventDefault();
+      closeButton.focus();
+    } else if (event.key === "Tab" && event.shiftKey && document.activeElement === closeButton) {
+      event.preventDefault();
+      continueButton.focus();
+    }
+  });
+
+  continueButton.focus();
+})();
+</script>
+
 </body>
 </html>
