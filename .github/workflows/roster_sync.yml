@@ -34,10 +34,21 @@ jobs:
           pip install selenium requests
 
       - name: Fetch All_Names.txt from LCR
+        id: fetch-roster
         env:
+          ROSTER_LOGIN_SCREENSHOT: ${{ runner.temp }}/lcr-login-timeout.png
           LCR_USERNAME: ${{ secrets.LCR_USERNAME }}
           LCR_PASSWORD: ${{ secrets.LCR_PASSWORD }}
         run: python scripts/fetch_lcr_all_names.py
+
+      - name: Upload pre-credential login screenshot
+        if: ${{ failure() && steps.fetch-roster.outcome == 'failure' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: lcr-login-timeout
+          path: ${{ runner.temp }}/lcr-login-timeout.png
+          if-no-files-found: ignore
+          retention-days: 1
 
       - name: Extract names from member_locations_JSO.geojson
         run: python scripts/extract_geojson_names.py
@@ -70,8 +81,4 @@ jobs:
             data/Name_Extraction.txt
             data/New_Names.txt
             data/Names_to_Delete.txt
-            data/debug_member_list_page.html
-            data/debug_member_list_text.txt
-            data/debug_member_list_rows.txt
-            data/debug_member_name_candidates.txt
             people.js
