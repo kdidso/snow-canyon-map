@@ -4,8 +4,10 @@ import os
 import re
 import sys
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from selenium import webdriver
+from selenium.common.exceptions import TimeoutException
 from selenium.webdriver import ChromeOptions
 from selenium.webdriver.common.by import By
 from selenium.webdriver.common.keys import Keys
@@ -25,10 +27,6 @@ USERNAME = os.getenv("LCR_USERNAME", "").strip()
 PASSWORD = os.getenv("LCR_PASSWORD", "").strip()
 
 OUTPUT_PATH = Path("data/All_Names.txt")
-DEBUG_HTML_PATH = Path("data/debug_member_list_page.html")
-DEBUG_TEXT_PATH = Path("data/debug_member_list_text.txt")
-DEBUG_ROWS_PATH = Path("data/debug_member_list_rows.txt")
-DEBUG_SCREENSHOT_PATH = Path("data/debug_member_list_page.png")
 LONG_WAIT = 60
 ROSTER_WAIT = 180
 
@@ -49,20 +47,44 @@ def make_driver() -> webdriver.Chrome:
     return webdriver.Chrome(options=opts)
 
 
-def login(driver: webdriver.Chrome) -> None:
-    if not USERNAME or not PASSWORD:
-        raise RuntimeError("Missing LCR_USERNAME and/or LCR_PASSWORD.")
+def capture_login_timeout(driver: webdriver.Chrome) -> None:
+    screenshot_path = os.getenv("ROSTER_LOGIN_SCREENSHOT")
+    if not screenshot_path:
+        return
 
+    # This is called only in a fresh browser before entering either secret.
+    try:
+        page = urlsplit(driver.current_url)
+        trusted_host = (page.hostname or "").endswith(".churchofjesuschrist.org")
+        if page.scheme != "https" or not trusted_host:
+            log("Skipped screenshot because the browser is outside the Church HTTPS site.")
+            return
+        if driver.save_screenshot(screenshot_path):
+            log("Saved pre-credential login screenshot.")
+        else:
+            log("Chrome could not save the login screenshot.")
+    except Exception:
+        log("Could not capture the pre-credential login screenshot.")
+
+
+def login(driver: webdriver.Chrome) -> None:
     log("Opening LCR login page")
     driver.get(LCR_BASE)
 
-    user_input = WebDriverWait(driver, LONG_WAIT).until(
-        EC.presence_of_element_located((By.ID, "username-input"))
-    )
+    try:
+        user_input = WebDriverWait(driver, LONG_WAIT).until(
+            EC.presence_of_element_located((By.ID, "username-input"))
+        )
+    except TimeoutException:
+        log("Timed out waiting for the username field before entering credentials.")
+        capture_login_timeout(driver)
+        raise
+
     user_input.clear()
     user_input.send_keys(USERNAME)
     user_input.send_keys(Keys.ENTER)
 
+    log("Waiting for the password field")
     pwd_input = WebDriverWait(driver, LONG_WAIT).until(
         EC.presence_of_element_located((By.ID, "password-input"))
     )
@@ -70,6 +92,7 @@ def login(driver: webdriver.Chrome) -> None:
     pwd_input.send_keys(PASSWORD)
     pwd_input.send_keys(Keys.ENTER)
 
+    log("Waiting for the return to LCR")
     WebDriverWait(driver, LONG_WAIT).until(EC.url_contains(LCR_BASE))
     WebDriverWait(driver, LONG_WAIT).until(
         EC.presence_of_element_located((By.TAG_NAME, "body"))
@@ -168,16 +191,12 @@ def looks_like_name(name: str) -> bool:
 
 def extract_all_names_from_table_cells(driver: webdriver.Chrome) -> list[str]:
     names: set[str] = set()
-    debug_rows: list[str] = []
 
     rows = driver.find_elements(By.CSS_SELECTOR, "tr")
 
     for row in rows:
         cells = row.find_elements(By.CSS_SELECTOR, "td")
         cell_texts = [cell.text.strip() for cell in cells]
-
-        if cell_texts:
-            debug_rows.append(" | ".join(cell_texts))
 
         # Expected:
         # checkbox | name | gender | age | birth date | phone | email
@@ -201,15 +220,19 @@ def extract_all_names_from_table_cells(driver: webdriver.Chrome) -> list[str]:
 
         names.add(possible_name)
 
-    DEBUG_ROWS_PATH.write_text("\n".join(debug_rows), encoding="utf-8")
     return sorted(names, key=str.casefold)
 
 
 def main() -> int:
-    OUTPUT_PATH.parent.mkdir(parents=True, exist_ok=True)
+    if not USERNAME or not PASSWORD:
+        print("[ERROR] Missing LCR_USERNAME and/or LCR_PASSWORD.", file=sys.stderr)
+        return 1
 
-    driver = make_driver()
+    driver = None
     try:
+        OUTPUT_PATH.parent.mkdir(parents=True, exist_ok=True)
+        log("Starting Chrome")
+        driver = make_driver()
         login(driver)
 
         log(f"Loading member list page: {MEMBER_LIST_PAGE_URL}")
@@ -227,21 +250,10 @@ def main() -> int:
             )
         )
 
-        page_source = driver.page_source
-        DEBUG_HTML_PATH.write_text(page_source, encoding="utf-8")
-        log(f"Wrote debug page source to {DEBUG_HTML_PATH}")
-
-        body_text = get_body_text(driver)
-        DEBUG_TEXT_PATH.write_text(body_text, encoding="utf-8")
-        log(f"Wrote debug rendered text to {DEBUG_TEXT_PATH}")
-
         names = extract_all_names_from_table_cells(driver)
-        log(f"Wrote debug rows to {DEBUG_ROWS_PATH}")
-
         if len(names) < 50:
-            raise RuntimeError(
-                f"Only found {len(names)} names. Member list may not have fully loaded."
-            )
+            print(f"[ERROR] Roster may be incomplete. Found {len(names)} names.", file=sys.stderr)
+            return 1
 
         if "Come, Follow Me" in names:
             raise RuntimeError("Bad non-member entry detected: Come, Follow Me")
@@ -249,22 +261,15 @@ def main() -> int:
         OUTPUT_PATH.write_text("\n".join(names), encoding="utf-8")
         log(f"Wrote {len(names)} names to {OUTPUT_PATH}")
 
-    except Exception:
-        # Preserve the rendered failure state as GitHub Actions artifacts.
-        try:
-            DEBUG_HTML_PATH.write_text(driver.page_source, encoding="utf-8")
-            DEBUG_TEXT_PATH.write_text(get_body_text(driver), encoding="utf-8")
-            driver.save_screenshot(str(DEBUG_SCREENSHOT_PATH))
-            log(f"Wrote failure screenshot to {DEBUG_SCREENSHOT_PATH}")
-        except Exception as debug_error:
-            log(f"Could not write all failure diagnostics: {debug_error}")
-        raise
-
+    except Exception as error:
+        print(f"[ERROR] Roster fetch failed ({type(error).__name__}). See the last progress message.", file=sys.stderr)
+        return 1
     finally:
-        try:
-            driver.quit()
-        except Exception:
-            pass
+        if driver is not None:
+            try:
+                driver.quit()
+            except Exception:
+                pass
 
     return 0
 
