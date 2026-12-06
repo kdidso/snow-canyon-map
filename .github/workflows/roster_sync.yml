@@ -2,9 +2,6 @@ name: Roster Sync
 
 on:
   workflow_dispatch:
-  schedule:
-    - cron: '0 12 * * 6'
-      timezone: 'America/Denver'
 
 permissions:
   contents: write
